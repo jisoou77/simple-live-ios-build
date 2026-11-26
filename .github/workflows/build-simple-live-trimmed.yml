@@ -1,0 +1,2165 @@
+name: Build Simple Live 1.11.7 with trimmed 1.13.3 settings
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaoyaocz/dart_simple_live
+          ref: bccd2ba2e77bc34b3e3a0897f1cb5e0b402afd2b
+          persist-credentials: false
+      - name: Apply the player and danmu backport
+        shell: bash
+        run: |
+          set -eu
+          git fetch --quiet --no-tags --depth=1 https://github.com/June6699/dart_simple_live.git e05191afb6da17a5815808bb5815e8d03ebbf748
+          git restore --source=e05191afb6da17a5815808bb5815e8d03ebbf748 --worktree -- third_party/canvas_danmaku \
+            third_party/media_kit_video \
+            simple_live_core/lib \
+            simple_live_app/assets/images/douyin_emoji \
+            simple_live_app/assets/images/douyin_games_webp \
+            simple_live_app/lib/modules/live_room \
+            simple_live_app/lib/modules/settings/danmu_shield \
+            simple_live_app/lib/widgets/settings \
+            simple_live_app/.fvmrc \
+            simple_live_app/ios/Runner/AppDelegate.swift \
+            simple_live_app/lib/app/app_style.dart \
+            simple_live_app/lib/app/constant.dart \
+            simple_live_app/lib/app/controller/app_settings_controller.dart \
+            simple_live_app/lib/app/custom_throttle.dart \
+            simple_live_app/lib/app/desktop_startup_args.dart \
+            simple_live_app/lib/app/mpv_exit_helper.dart \
+            simple_live_app/lib/app/utils.dart \
+            simple_live_app/lib/models/danmu_shield_preset.dart \
+            simple_live_app/lib/modules/settings/background_keepalive/background_keepalive_page.dart \
+            simple_live_app/lib/modules/settings/danmu_settings_page.dart \
+            simple_live_app/lib/services/background_playback_service.dart \
+            simple_live_app/lib/services/current_room_service.dart \
+            simple_live_app/lib/services/ios_audio_session_service.dart \
+            simple_live_app/lib/services/ios_video_output_size.dart \
+            simple_live_app/lib/services/local_storage_service.dart \
+            simple_live_app/lib/services/mpv_options_service.dart \
+            simple_live_app/lib/widgets/corner_clock.dart \
+            simple_live_app/lib/widgets/status/app_empty_widget.dart \
+            simple_live_app/lib/widgets/superchat_card.dart \
+            simple_live_app/pubspec.yaml \
+            simple_live_app/test/ios_video_output_size_test.dart \
+            simple_live_app/test/live_status_refresh_policy_test.dart \
+            simple_live_app/test/mpv_options_service_test.dart \
+            simple_live_core/pubspec.yaml
+          git apply --whitespace=nowarn - <<'SETTINGS_PATCH'
+          diff --git a/simple_live_app/ios/Runner/AppDelegate.swift b/simple_live_app/ios/Runner/AppDelegate.swift
+          index e451d58..d534371 100644
+          --- a/simple_live_app/ios/Runner/AppDelegate.swift
+          +++ b/simple_live_app/ios/Runner/AppDelegate.swift
+          @@ -1,6 +1,5 @@
+           import UIKit
+           import Flutter
+          -import UserNotifications
+           import AVFoundation
+           
+           @main
+          @@ -13,48 +12,9 @@ import AVFoundation
+               _ application: UIApplication,
+               didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+             ) -> Bool {
+          -    UNUserNotificationCenter.current().delegate = self
+               configureAudioSession()
+               registerAudioObservers()
+           
+          -    if let controller = window?.rootViewController as? FlutterViewController {
+          -      let notificationChannel = FlutterMethodChannel(
+          -        name: "simple_live/live_notifications",
+          -        binaryMessenger: controller.binaryMessenger
+          -      )
+          -      notificationChannel.setMethodCallHandler { call, result in
+          -        if call.method == "showLiveStart" {
+          -          let args = call.arguments as? [String: Any]
+          -          let title = args?["title"] as? String ?? "特别关注开播了"
+          -          let body = args?["body"] as? String ?? "点击回到 Simple Live"
+          -          self.showLiveStartNotification(title: title, body: body)
+          -          result(nil)
+          -        } else {
+          -          result(FlutterMethodNotImplemented)
+          -        }
+          -      }
+          -
+          -      let audio = FlutterMethodChannel(
+          -        name: "simple_live/ios_audio",
+          -        binaryMessenger: controller.binaryMessenger
+          -      )
+          -      audio.setMethodCallHandler { call, result in
+          -        switch call.method {
+          -        case "beginBackgroundTask":
+          -          let args = call.arguments as? [String: Any]
+          -          let label = args?["label"] as? String ?? "simple_live_task"
+          -          result(self.beginBackgroundTask(label: label))
+          -        case "endBackgroundTask":
+          -          let args = call.arguments as? [String: Any]
+          -          let id = args?["id"] as? Int ?? -1
+          -          self.endBackgroundTask(id: id)
+          -          result(nil)
+          -        default:
+          -          result(FlutterMethodNotImplemented)
+          -        }
+          -      }
+          -      audioChannel = audio
+          -    }
+               return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+             }
+           
+          @@ -153,39 +113,27 @@ import AVFoundation
+               UIApplication.shared.endBackgroundTask(taskIdentifier)
+             }
+           
+          -  // MARK: - Notifications
+          -
+             func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+               GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+          -  }
+          -
+          -  private func showLiveStartNotification(title: String, body: String) {
+          -    let center = UNUserNotificationCenter.current()
+          -    center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+          -      guard granted else { return }
+          -      let content = UNMutableNotificationContent()
+          -      content.title = title
+          -      content.body = body
+          -      content.sound = .default
+          -      let request = UNNotificationRequest(
+          -        identifier: "simple_live_live_start_\(UUID().uuidString)",
+          -        content: content,
+          -        trigger: nil
+          -      )
+          -      center.add(request, withCompletionHandler: nil)
+          -    }
+          -  }
+          -
+          -  override func userNotificationCenter(
+          -    _ center: UNUserNotificationCenter,
+          -    willPresent notification: UNNotification,
+          -    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+          -  ) {
+          -    if #available(iOS 14.0, *) {
+          -      completionHandler([.banner, .list, .sound])
+          -    } else {
+          -      completionHandler([.alert, .sound])
+          +    let audio = FlutterMethodChannel(
+          +      name: "simple_live/ios_audio",
+          +      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+          +    )
+          +    audio.setMethodCallHandler { call, result in
+          +      switch call.method {
+          +      case "beginBackgroundTask":
+          +        let args = call.arguments as? [String: Any]
+          +        let label = args?["label"] as? String ?? "simple_live_task"
+          +        result(self.beginBackgroundTask(label: label))
+          +      case "endBackgroundTask":
+          +        let args = call.arguments as? [String: Any]
+          +        let id = args?["id"] as? Int ?? -1
+          +        self.endBackgroundTask(id: id)
+          +        result(nil)
+          +      default:
+          +        result(FlutterMethodNotImplemented)
+          +      }
+               }
+          +    audioChannel = audio
+             }
+          -
+           }
+          diff --git a/simple_live_app/ios/Runner/Info.plist b/simple_live_app/ios/Runner/Info.plist
+          index 72665da..e892fb1 100644
+          --- a/simple_live_app/ios/Runner/Info.plist
+          +++ b/simple_live_app/ios/Runner/Info.plist
+          @@ -58,6 +58,8 @@
+           	</array>
+           	<key>NSPhotoLibraryUsageDescription</key>
+           	<string>保存图片至相册</string>
+          +	<key>NSPhotoLibraryAddUsageDescription</key>
+          +	<string>保存直播截图至相册</string>
+           	<key>UISupportsDocumentBrowser</key>
+           	<true/>
+           	<key>io.flutter.embedded_views_preview</key>
+          diff --git a/simple_live_app/lib/app/constant.dart b/simple_live_app/lib/app/constant.dart
+          index 55afd55..26f8ebf 100644
+          --- a/simple_live_app/lib/app/constant.dart
+          +++ b/simple_live_app/lib/app/constant.dart
+          @@ -46,11 +46,6 @@ class Constant {
+                 title: "贡献榜/亲密榜",
+                 subtitle: "虎牙暂无贡献榜，直播间内会自动跳过",
+               ),
+          -    "event_flow": LiveRoomTabItem(
+          -      iconData: Remix.pulse_line,
+          -      title: "动态",
+          -      subtitle: "展示短时间内重复较多的弹幕内容",
+          -    ),
+               "settings": LiveRoomTabItem(
+                 iconData: Remix.settings_3_line,
+                 title: "设置",
+          diff --git a/simple_live_app/lib/app/controller/app_settings_controller.dart b/simple_live_app/lib/app/controller/app_settings_controller.dart
+          index 7285558..8e0ee94 100644
+          --- a/simple_live_app/lib/app/controller/app_settings_controller.dart
+          +++ b/simple_live_app/lib/app/controller/app_settings_controller.dart
+          @@ -31,18 +31,6 @@ class AppSettingsController extends GetxController {
+             static const int kDanmuDedupeStrictMinWindow = 5;
+             static const int kDanmuDedupeMaxWindow = 100;
+             static const int kDanmuDedupeStrictWarnWindow = 20;
+          -  static const int kLiveEventFlowDefaultLimit = 100;
+          -  static const int kLiveEventFlowMinLimit = 100;
+          -  static const int kLiveEventFlowMaxLimit = 500;
+          -  static const int kLiveEventFlowDefaultWindowSeconds = 30;
+          -  static const int kLiveEventFlowMinWindowSeconds = 5;
+          -  static const int kLiveEventFlowMaxWindowSeconds = 120;
+          -  static const int kLiveEventFlowDefaultDisplaySeconds = 10;
+          -  static const int kLiveEventFlowMinDisplaySeconds = 3;
+          -  static const int kLiveEventFlowMaxDisplaySeconds = 60;
+          -  static const int kLiveEventFlowDefaultMinCount = 5;
+          -  static const int kLiveEventFlowMinCount = 2;
+          -  static const int kLiveEventFlowMaxCount = 100;
+             static const int kMultiRoomDefaultGap = 2;
+             static const int kMultiRoomMinGap = 0;
+             static const int kMultiRoomMaxGap = 24;
+          @@ -215,38 +203,6 @@ class AppSettingsController extends GetxController {
+                   1,
+                 ),
+               );
+          -    liveEventFlowEnable.value = LocalStorageService.instance.getValue(
+          -      LocalStorageService.kLiveEventFlowEnable,
+          -      false,
+          -    );
+          -    liveEventFlowLimit.value = _normalizeLiveEventFlowLimit(
+          -      LocalStorageService.instance.getValue(
+          -        LocalStorageService.kLiveEventFlowLimit,
+          -        kLiveEventFlowDefaultLimit,
+          -      ),
+          -    );
+          -    liveEventFlowOverlayEnable.value = LocalStorageService.instance.getValue(
+          -      LocalStorageService.kLiveEventFlowOverlayEnable,
+          -      true,
+          -    );
+          -    liveEventFlowWindowSeconds.value = _normalizeLiveEventFlowWindowSeconds(
+          -      LocalStorageService.instance.getValue(
+          -        LocalStorageService.kLiveEventFlowWindowSeconds,
+          -        kLiveEventFlowDefaultWindowSeconds,
+          -      ),
+          -    );
+          -    liveEventFlowDisplaySeconds.value = _normalizeLiveEventFlowDisplaySeconds(
+          -      LocalStorageService.instance.getValue(
+          -        LocalStorageService.kLiveEventFlowDisplaySeconds,
+          -        kLiveEventFlowDefaultDisplaySeconds,
+          -      ),
+          -    );
+          -    liveEventFlowMinCount.value = _normalizeLiveEventFlowMinCount(
+          -      LocalStorageService.instance.getValue(
+          -        LocalStorageService.kLiveEventFlowMinCount,
+          -        kLiveEventFlowDefaultMinCount,
+          -      ),
+          -    );
+               superChatSortDesc.value = LocalStorageService.instance
+                   .getValue(LocalStorageService.kSuperChatSortDesc, false);
+               danmuDedupeEnable.value = LocalStorageService.instance.getValue(
+          @@ -321,33 +277,6 @@ class AppSettingsController extends GetxController {
+               importedMpvConfPath.value = LocalStorageService.instance
+                   .getValue(LocalStorageService.kImportedMpvConfPath, "");
+           
+          -    liveSubtitleEnable.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleEnable, false);
+          -    liveSubtitleModelPath.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleModelPath, "");
+          -    liveSubtitleLanguage.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleLanguage, "auto");
+          -    liveSubtitleFontSize.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleFontSize, 18.0);
+          -    liveSubtitlePosition.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitlePosition, 1);
+          -    liveSubtitleOffsetX.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleOffsetX, 0.5);
+          -    liveSubtitleOffsetY.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleOffsetY, 0.82);
+          -    liveSubtitleColor.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleColor, 0xffffffff);
+          -    liveSubtitleFontWeight.value = LocalStorageService.instance
+          -        .getValue(LocalStorageService.kLiveSubtitleFontWeight, 6);
+          -    liveSubtitleBackgroundEnable.value = LocalStorageService.instance.getValue(
+          -      LocalStorageService.kLiveSubtitleBackgroundEnable,
+          -      true,
+          -    );
+          -    liveSubtitlePositionLocked.value = LocalStorageService.instance.getValue(
+          -      LocalStorageService.kLiveSubtitlePositionLocked,
+          -      false,
+          -    );
+          -
+               videoOutputDriver.value = LocalStorageService.instance.getValue(
+                 LocalStorageService.kVideoOutputDriver,
+                 Platform.isAndroid ? "gpu" : "libmpv",
+          @@ -388,12 +317,8 @@ class AppSettingsController extends GetxController {
+               autoUpdateFollowDuration.value = LocalStorageService.instance
+                   .getValue(LocalStorageService.kUpdateFollowDuration, 10);
+           
+          -    updateFollowThreadCount.value = _normalizeUpdateFollowThreadCount(
+          -      LocalStorageService.instance.getValue(
+          -        LocalStorageService.kUpdateFollowThreadCount,
+          -        0,
+          -      ),
+          -    );
+          +    updateFollowThreadCount.value = LocalStorageService.instance
+          +        .getValue(LocalStorageService.kUpdateFollowThreadCount, 0);  // 默认 0 = 自动
+               followPageSize.value = _normalizeFollowPageSize(
+                 LocalStorageService.instance.getValue(
+                   LocalStorageService.kFollowPageSize,
+          @@ -2459,77 +2384,6 @@ class AppSettingsController extends GetxController {
+                   .setValue(LocalStorageService.kSuperChatSortDesc, e);
+             }
+           
+          -  var liveEventFlowEnable = false.obs;
+          -  void setLiveEventFlowEnable(bool e) {
+          -    liveEventFlowEnable.value = e;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveEventFlowEnable, e);
+          -  }
+          -
+          -  var liveEventFlowLimit = kLiveEventFlowDefaultLimit.obs;
+          -  void setLiveEventFlowLimit(int e) {
+          -    final value = _normalizeLiveEventFlowLimit(e);
+          -    liveEventFlowLimit.value = value;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveEventFlowLimit, value);
+          -  }
+          -
+          -  int _normalizeLiveEventFlowLimit(int value) {
+          -    return value.clamp(kLiveEventFlowMinLimit, kLiveEventFlowMaxLimit).toInt();
+          -  }
+          -
+          -  var liveEventFlowOverlayEnable = true.obs;
+          -  void setLiveEventFlowOverlayEnable(bool e) {
+          -    liveEventFlowOverlayEnable.value = e;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveEventFlowOverlayEnable, e);
+          -  }
+          -
+          -  var liveEventFlowWindowSeconds = kLiveEventFlowDefaultWindowSeconds.obs;
+          -  int get effectiveLiveEventFlowWindowSeconds =>
+          -      _normalizeLiveEventFlowWindowSeconds(liveEventFlowWindowSeconds.value);
+          -  void setLiveEventFlowWindowSeconds(int e) {
+          -    final value = _normalizeLiveEventFlowWindowSeconds(e);
+          -    liveEventFlowWindowSeconds.value = value;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveEventFlowWindowSeconds, value);
+          -  }
+          -
+          -  int _normalizeLiveEventFlowWindowSeconds(int value) {
+          -    return value
+          -        .clamp(kLiveEventFlowMinWindowSeconds, kLiveEventFlowMaxWindowSeconds)
+          -        .toInt();
+          -  }
+          -
+          -  var liveEventFlowDisplaySeconds = kLiveEventFlowDefaultDisplaySeconds.obs;
+          -  int get effectiveLiveEventFlowDisplaySeconds =>
+          -      _normalizeLiveEventFlowDisplaySeconds(liveEventFlowDisplaySeconds.value);
+          -  void setLiveEventFlowDisplaySeconds(int e) {
+          -    final value = _normalizeLiveEventFlowDisplaySeconds(e);
+          -    liveEventFlowDisplaySeconds.value = value;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveEventFlowDisplaySeconds, value);
+          -  }
+          -
+          -  int _normalizeLiveEventFlowDisplaySeconds(int value) {
+          -    return value
+          -        .clamp(kLiveEventFlowMinDisplaySeconds, kLiveEventFlowMaxDisplaySeconds)
+          -        .toInt();
+          -  }
+          -
+          -  var liveEventFlowMinCount = kLiveEventFlowDefaultMinCount.obs;
+          -  int get effectiveLiveEventFlowMinCount =>
+          -      _normalizeLiveEventFlowMinCount(liveEventFlowMinCount.value);
+          -  void setLiveEventFlowMinCount(int e) {
+          -    final value = _normalizeLiveEventFlowMinCount(e);
+          -    liveEventFlowMinCount.value = value;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveEventFlowMinCount, value);
+          -  }
+          -
+          -  int _normalizeLiveEventFlowMinCount(int value) {
+          -    return value.clamp(kLiveEventFlowMinCount, kLiveEventFlowMaxCount).toInt();
+          -  }
+           
+             var danmuDedupeEnable = false.obs;
+             void setDanmuDedupeEnable(bool e) {
+          @@ -2629,99 +2483,6 @@ class AppSettingsController extends GetxController {
+                   .setValue(LocalStorageService.kCustomPlayerOutput, e);
+             }
+           
+          -  var liveSubtitleEnable = false.obs;
+          -  void setLiveSubtitleEnable(bool e) {
+          -    liveSubtitleEnable.value = e;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveSubtitleEnable, e);
+          -  }
+          -
+          -  var liveSubtitleModelPath = "".obs;
+          -  void setLiveSubtitleModelPath(String e) {
+          -    liveSubtitleModelPath.value = e.trim();
+          -    LocalStorageService.instance.setValue(
+          -      LocalStorageService.kLiveSubtitleModelPath,
+          -      liveSubtitleModelPath.value,
+          -    );
+          -  }
+          -
+          -  var liveSubtitleLanguage = "auto".obs;
+          -  void setLiveSubtitleLanguage(String e) {
+          -    liveSubtitleLanguage.value = e.trim().isEmpty ? "auto" : e.trim();
+          -    LocalStorageService.instance.setValue(
+          -      LocalStorageService.kLiveSubtitleLanguage,
+          -      liveSubtitleLanguage.value,
+          -    );
+          -  }
+          -
+          -  var liveSubtitleFontSize = 18.0.obs;
+          -  void setLiveSubtitleFontSize(double e) {
+          -    final value = e.clamp(12.0, 36.0).toDouble();
+          -    liveSubtitleFontSize.value = value;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveSubtitleFontSize, value);
+          -  }
+          -
+          -  var liveSubtitlePosition = 1.obs;
+          -  void setLiveSubtitlePosition(int e) {
+          -    final value = e.clamp(0, 2).toInt();
+          -    liveSubtitlePosition.value = value;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveSubtitlePosition, value);
+          -  }
+          -
+          -  var liveSubtitleOffsetX = 0.5.obs;
+          -  var liveSubtitleOffsetY = 0.82.obs;
+          -  void setLiveSubtitleOffset({
+          -    double? x,
+          -    double? y,
+          -  }) {
+          -    if (x != null) {
+          -      final value = x.clamp(0.05, 0.95).toDouble();
+          -      liveSubtitleOffsetX.value = value;
+          -      LocalStorageService.instance
+          -          .setValue(LocalStorageService.kLiveSubtitleOffsetX, value);
+          -    }
+          -    if (y != null) {
+          -      final value = y.clamp(0.08, 0.92).toDouble();
+          -      liveSubtitleOffsetY.value = value;
+          -      LocalStorageService.instance
+          -          .setValue(LocalStorageService.kLiveSubtitleOffsetY, value);
+          -    }
+          -  }
+          -
+          -  var liveSubtitleColor = 0xffffffff.obs;
+          -  void setLiveSubtitleColor(int e) {
+          -    liveSubtitleColor.value = e;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveSubtitleColor, e);
+          -  }
+          -
+          -  var liveSubtitleFontWeight = 6.obs;
+          -  void setLiveSubtitleFontWeight(int e) {
+          -    final value = e.clamp(1, 9).toInt();
+          -    liveSubtitleFontWeight.value = value;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveSubtitleFontWeight, value);
+          -  }
+          -
+          -  FontWeight get liveSubtitleResolvedFontWeight =>
+          -      FontWeight.values[liveSubtitleFontWeight.value.clamp(1, 9).toInt() - 1];
+          -
+          -  var liveSubtitleBackgroundEnable = true.obs;
+          -  void setLiveSubtitleBackgroundEnable(bool e) {
+          -    liveSubtitleBackgroundEnable.value = e;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveSubtitleBackgroundEnable, e);
+          -  }
+          -
+          -  var liveSubtitlePositionLocked = false.obs;
+          -  void setLiveSubtitlePositionLocked(bool e) {
+          -    liveSubtitlePositionLocked.value = e;
+          -    LocalStorageService.instance
+          -        .setValue(LocalStorageService.kLiveSubtitlePositionLocked, e);
+          -  }
+          -
+             var videoOutputDriver = "".obs;
+             void setVideoOutputDriver(String e) {
+               videoOutputDriver.value = e;
+          @@ -2818,18 +2579,11 @@ class AppSettingsController extends GetxController {
+                   .setValue(LocalStorageService.kUpdateFollowDuration, e);
+             }
+           
+          -  var updateFollowThreadCount = 0.obs;
+          -  int get effectiveUpdateFollowThreadCount =>
+          -      _normalizeUpdateFollowThreadCount(updateFollowThreadCount.value);
+          -  int _normalizeUpdateFollowThreadCount(int value) {
+          -    return value.clamp(0, 8).toInt();
+          -  }
+          -
+          +  var updateFollowThreadCount = 4.obs;
+             void setUpdateFollowThreadCount(int e) {
+          -    final value = _normalizeUpdateFollowThreadCount(e);
+          -    updateFollowThreadCount.value = value;
+          +    updateFollowThreadCount.value = e;
+               LocalStorageService.instance
+          -        .setValue(LocalStorageService.kUpdateFollowThreadCount, value);
+          +        .setValue(LocalStorageService.kUpdateFollowThreadCount, e);
+             }
+           
+             static const int kFollowPageSizeDefault = 200;
+          diff --git a/simple_live_app/lib/main.dart b/simple_live_app/lib/main.dart
+          index 733af07..b83c433 100644
+          --- a/simple_live_app/lib/main.dart
+          +++ b/simple_live_app/lib/main.dart
+          @@ -1,5 +1,6 @@
+           import 'dart:async';
+           import 'dart:io';
+          +import 'package:simple_live_app/services/current_room_service.dart';
+           
+           import 'package:flutter/foundation.dart';
+           import 'package:flutter/material.dart';
+          @@ -128,6 +129,7 @@ Future initServices() async {
+             await Get.put(LocalStorageService()).init();
+             await Get.put(DBService()).init();
+             //初始化设置控制器
+          +  Get.put(CurrentRoomService());
+             Get.put(AppSettingsController());
+           
+             Get.put(BiliBiliAccountService());
+          diff --git a/simple_live_app/lib/modules/follow_user/follow_user_page.dart b/simple_live_app/lib/modules/follow_user/follow_user_page.dart
+          index 354f391..1d0017a 100644
+          --- a/simple_live_app/lib/modules/follow_user/follow_user_page.dart
+          +++ b/simple_live_app/lib/modules/follow_user/follow_user_page.dart
+          @@ -311,7 +311,8 @@ class FollowUserPage extends GetView<FollowUserController> {
+                                 ),
+                               );
+                             },
+          -                  onReorderItem: (int oldIndex, int newIndex) {
+          +                  onReorder: (int oldIndex, int newIndex) {
+          +                    if (newIndex > oldIndex) newIndex--;
+                               controller.updateTagOrder(oldIndex, newIndex);
+                             },
+                           ),
+          diff --git a/simple_live_app/lib/modules/live_room/live_room_controller.dart b/simple_live_app/lib/modules/live_room/live_room_controller.dart
+          index 32808c0..7e945a7 100644
+          --- a/simple_live_app/lib/modules/live_room/live_room_controller.dart
+          +++ b/simple_live_app/lib/modules/live_room/live_room_controller.dart
+          @@ -27,13 +27,11 @@ import 'package:simple_live_app/modules/live_room/listen_live_page.dart';
+           import 'package:simple_live_app/modules/live_room/live_status_refresh_policy.dart';
+           import 'package:simple_live_app/modules/live_room/widgets/live_contribution_rank_panel.dart';
+           import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
+          -import 'package:simple_live_app/routes/app_navigation.dart';
+           import 'package:simple_live_app/routes/route_path.dart';
+           import 'package:simple_live_app/services/current_room_service.dart';
+           import 'package:simple_live_app/services/db_service.dart';
+           import 'package:simple_live_app/services/ios_audio_session_service.dart';
+           import 'package:simple_live_app/services/follow_service.dart';
+          -import 'package:simple_live_app/services/live_subtitle_service.dart';
+           import 'package:simple_live_app/services/mpv_options_service.dart';
+           import 'package:simple_live_app/widgets/filter_button.dart';
+           import 'package:simple_live_app/widgets/desktop_refresh_button.dart';
+          @@ -101,8 +99,6 @@ class LiveRoomController extends PlayerController
+             RxList<LiveSuperChatMessage> superChats = RxList<LiveSuperChatMessage>();
+             RxList<LiveContributionRankItem> contributionRanks =
+                 RxList<LiveContributionRankItem>();
+          -  RxList<LiveRepeatedDanmuSummary> liveEventFlows =
+          -      RxList<LiveRepeatedDanmuSummary>();
+             bool _autoSwitchingRoom = false;
+           
+             /// 连续“未开播”自动换台保护：防止状态接口异常时无限换台
+          @@ -249,13 +245,10 @@ class LiveRoomController extends PlayerController
+             bool _roomDisposed = false;
+             int _loadGeneration = 0;
+             final Set<String> _superChatFingerprints = <String>{};
+          -  LiveRepeatedDanmuAggregator _liveEventFlowAggregator =
+          -      LiveRepeatedDanmuAggregator();
+             final Queue<String> _recentDanmuFingerprints = Queue<String>();
+             final Map<String, int> _recentDanmuCounts = <String, int>{};
+             int _recentDanmuEventsSincePrune = 0;
+             final Set<Timer> _pendingDanmakuTimers = <Timer>{};
+          -  Timer? _liveEventFlowTimer;
+             Timer? _superChatRefreshTimer;
+             Timer? _chatBottomRestoreTimer;
+             Timer? _onlineRefreshTimer;
+          @@ -286,7 +279,6 @@ class LiveRoomController extends PlayerController
+                   : AppSettingsController.instance.danmuEnable.value;
+               followed.value = DBService.instance.getFollowExist("${site.id}_$roomId");
+               loadData();
+          -    _startLiveEventFlowTimer();
+               _startMemoryCleanupTimer(); // 启动内存清理定时器
+           
+               scrollController.addListener(scrollListener);
+          @@ -1127,74 +1119,6 @@ class LiveRoomController extends PlayerController
+               contributionRankUpdatedAt.value = null;
+             }
+           
+          -  void _startLiveEventFlowTimer() {
+          -    _liveEventFlowTimer?.cancel();
+          -    _liveEventFlowTimer = Timer.periodic(
+          -      const Duration(seconds: 3),
+          -      (_) => _flushLiveEventFlow(),
+          -    );
+          -  }
+          -
+          -  void _recordLiveEventFlow(LiveMessage msg) {
+          -    if (msg.userName == "LiveSysMessage") {
+          -      return;
+          -    }
+          -    final settings = AppSettingsController.instance;
+          -    if (!settings.liveEventFlowEnable.value) {
+          -      _liveEventFlowAggregator.clear();
+          -      liveEventFlows.clear();
+          -      return;
+          -    }
+          -    final text = _normalizeMessageText(msg.message);
+          -    if (text.isEmpty) {
+          -      return;
+          -    }
+          -    _ensureLiveEventFlowAggregatorSettings();
+          -    _liveEventFlowAggregator.add(text);
+          -    _flushLiveEventFlow();
+          -  }
+          -
+          -  void _flushLiveEventFlow() {
+          -    final settings = AppSettingsController.instance;
+          -    if (!settings.liveEventFlowEnable.value) {
+          -      _liveEventFlowAggregator.clear();
+          -      liveEventFlows.clear();
+          -      return;
+          -    }
+          -    _ensureLiveEventFlowAggregatorSettings();
+          -    final summaries = _liveEventFlowAggregator.preview(
+          -      displayTtl: Duration(
+          -        seconds: settings.effectiveLiveEventFlowDisplaySeconds,
+          -      ),
+          -    );
+          -    liveEventFlows.assignAll(summaries);
+          -    final limit = settings.liveEventFlowLimit.value;
+          -    if (liveEventFlows.length > limit) {
+          -      liveEventFlows.removeRange(limit, liveEventFlows.length);
+          -    }
+          -  }
+          -
+          -  void _ensureLiveEventFlowAggregatorSettings() {
+          -    final settings = AppSettingsController.instance;
+          -    final countWindow = Duration(
+          -      seconds: settings.effectiveLiveEventFlowWindowSeconds,
+          -    );
+          -    final minDisplayCount = settings.effectiveLiveEventFlowMinCount;
+          -    if (_liveEventFlowAggregator.countWindow == countWindow &&
+          -        _liveEventFlowAggregator.minDisplayCount == minDisplayCount) {
+          -      return;
+          -    }
+          -    _liveEventFlowAggregator = LiveRepeatedDanmuAggregator(
+          -      countWindow: countWindow,
+          -      minDisplayCount: minDisplayCount,
+          -    );
+          -    liveEventFlows.clear();
+          -  }
+          -
+          -  void clearLiveEventFlow() {
+          -    _liveEventFlowAggregator.clear();
+          -    liveEventFlows.clear();
+          -  }
+           
+             Future<void> fetchContributionRank({bool forceRefresh = false}) async {
+               if (!AppSettingsController.instance.contributionRankEnable.value ||
+          @@ -1559,7 +1483,6 @@ class LiveRoomController extends PlayerController
+               _clearDanmuDedupeState();
+               _clearSuperChatState();
+               _clearContributionRankState();
+          -    clearLiveEventFlow();
+               _resetPlaybackRecoveryBookkeeping();
+               liveDanmaku.stop();
+               if (detail.value != null) {
+          @@ -1601,7 +1524,6 @@ class LiveRoomController extends PlayerController
+               _cancelAutoExitTimers();
+               _autoExitSession.stop();
+               _superChatRefreshTimer?.cancel();
+          -    _liveEventFlowTimer?.cancel();
+               _onlineRefreshTimer?.cancel();
+               _onlineStatusRefreshPolicy.reset();
+               _chatBottomRestoreTimer?.cancel();
+          @@ -1620,7 +1542,6 @@ class LiveRoomController extends PlayerController
+                 await player.stop();
+               }
+               await liveDanmaku.stop();
+          -    LiveSubtitleService.instance.stop();
+               super.onClose();
+             }
+           
+          @@ -1671,8 +1592,6 @@ class LiveRoomController extends PlayerController
+                   return;
+                 }
+           
+          -      _recordLiveEventFlow(msg);
+          -
+                 if (_isDuplicateDanmu(msg)) {
+                   return;
+                 }
+          @@ -2149,12 +2068,6 @@ class LiveRoomController extends PlayerController
+                 "line=${currentLineIndex + 1}/${playUrls.length} "
+                 "size=${player.state.width}x${player.state.height}",
+               );
+          -    unawaited(
+          -      LiveSubtitleService.instance.syncPreviewFromSettings(
+          -        mediaUrl: finalUrl,
+          -        httpHeaders: playHeaders,
+          -      ),
+          -    );
+               Log.d("播放链接\n$finalUrl");
+             }
+           
+          @@ -2483,7 +2396,7 @@ class LiveRoomController extends PlayerController
+                 return false;
+               }
+           
+          -    final candidates = FollowService.instance.sortFollowUsers(
+          +    final candidates = _sortedFollows(
+                 FollowService.instance.followList,
+               );
+               if (candidates.isEmpty) {
+          @@ -3540,6 +3453,9 @@ class LiveRoomController extends PlayerController
+               });
+             }
+           
+          +  List<FollowUser> _sortedFollows(Iterable<FollowUser> items) => items.toList()
+          +    ..sort((a, b) => b.liveStatus.value.compareTo(a.liveStatus.value));
+          +
+             void openHistoryPage() {
+               if (useFullscreenSidePanelMenus) {
+                 Utils.showRightDialog(
+          @@ -3553,10 +3469,9 @@ class LiveRoomController extends PlayerController
+                 );
+                 return;
+               }
+          -    AppNavigator.toHistory(
+          -      onRoomSelected: (selectedSite, selectedRoomId) {
+          -        resetRoom(selectedSite, selectedRoomId);
+          -      },
+          +    Utils.showBottomSheet(
+          +      title: "观看历史",
+          +      child: buildHistorySelection(onClose: Get.back),
+               );
+             }
+           
+          @@ -3578,13 +3493,9 @@ class LiveRoomController extends PlayerController
+                 );
+                 return;
+               }
+          -    AppNavigator.toCategoryDetail(
+          -      site: site,
+          -      category: category,
+          -      excludedRoomId: roomId,
+          -      onRoomSelected: (selectedSite, selectedRoomId) {
+          -        resetRoom(selectedSite, selectedRoomId);
+          -      },
+          +    Utils.showBottomSheet(
+          +      title: "同类推荐",
+          +      child: buildCategoryRecommendationSelection(onClose: Get.back),
+               );
+             }
+           
+          @@ -3629,15 +3540,15 @@ class LiveRoomController extends PlayerController
+             List<FollowUser> _followUsersByFilterMode(int filterMode) {
+               switch (filterMode) {
+                 case 1:
+          -        return FollowService.instance.sortFollowUsers(
+          +        return _sortedFollows(
+                     FollowService.instance.liveList,
+                   );
+                 case 2:
+          -        return FollowService.instance.sortFollowUsers(
+          +        return _sortedFollows(
+                     FollowService.instance.notLiveList,
+                   );
+                 default:
+          -        return FollowService.instance.sortFollowUsers(
+          +        return _sortedFollows(
+                     FollowService.instance.followList,
+                   );
+               }
+          @@ -3723,7 +3634,6 @@ class LiveRoomController extends PlayerController
+               return Obx(
+                 () => FollowUserItem(
+                   item: item,
+          -        showSpecialMark: true,
+                   playing:
+                       rxSite.value.id == item.siteId && rxRoomId.value == item.roomId,
+                   onTap: () {
+          @@ -3903,7 +3813,6 @@ class LiveRoomController extends PlayerController
+                   _clearDanmuDedupeState();
+                   _clearSuperChatState();
+                   _clearContributionRankState();
+          -        clearLiveEventFlow();
+                   _cancelPendingDanmakuTimers();
+                   clearDanmakuReplayHistory();
+                   danmakuController?.clear();
+          diff --git a/simple_live_app/lib/modules/live_room/live_room_page.dart b/simple_live_app/lib/modules/live_room/live_room_page.dart
+          index 596407d..57914d7 100644
+          --- a/simple_live_app/lib/modules/live_room/live_room_page.dart
+          +++ b/simple_live_app/lib/modules/live_room/live_room_page.dart
+          @@ -1,13 +1,11 @@
+           import 'dart:io';
+           
+           import 'package:canvas_danmaku/canvas_danmaku.dart';
+          -import 'package:file_picker/file_picker.dart';
+           import 'package:flutter/material.dart';
+           import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+           import 'package:get/get.dart';
+           import 'package:lottie/lottie.dart';
+           import 'package:media_kit_video/media_kit_video.dart';
+          -import 'package:path/path.dart' as p;
+           import 'package:remixicon/remixicon.dart';
+           import 'package:simple_live_app/app/app_style.dart';
+           import 'package:simple_live_app/app/constant.dart';
+          @@ -16,7 +14,6 @@ import 'package:simple_live_app/app/utils.dart';
+           import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
+           import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
+           import 'package:simple_live_app/modules/live_room/widgets/live_contribution_rank_panel.dart';
+          -import 'package:simple_live_app/services/live_subtitle_service.dart';
+           import 'package:simple_live_app/widgets/keep_alive_wrapper.dart';
+           import 'package:simple_live_app/widgets/net_image.dart';
+           import 'package:simple_live_app/widgets/settings/settings_action.dart';
+          @@ -27,7 +24,6 @@ import 'package:simple_live_app/widgets/settings/settings_switch.dart';
+           import 'package:simple_live_app/widgets/status/app_empty_widget.dart';
+           import 'package:simple_live_app/widgets/superchat_card.dart';
+           import 'package:simple_live_core/simple_live_core.dart';
+          -import 'package:url_launcher/url_launcher_string.dart';
+           
+           class LiveRoomPage extends GetView<LiveRoomController> {
+             static const double _desktopSidePanelWidth = 300.0;
+          @@ -969,22 +965,6 @@ class LiveRoomPage extends GetView<LiveRoomController> {
+                         ),
+                       );
+                       break;
+          -          case "event_flow":
+          -            if (!AppSettingsController.instance.liveEventFlowEnable.value) {
+          -              return;
+          -            }
+          -            keys.add(key);
+          -            tabs.add(
+          -              Tab(
+          -                child: Text(
+          -                  controller.liveEventFlows.isNotEmpty
+          -                      ? "动态(${controller.liveEventFlows.length})"
+          -                      : "动态",
+          -                ),
+          -              ),
+          -            );
+          -            pages.add(buildLiveEventFlow());
+          -            break;
+                     case "settings":
+                       keys.add(key);
+                       tabs.add(const Tab(text: "设置"));
+          @@ -1075,41 +1055,6 @@ class LiveRoomPage extends GetView<LiveRoomController> {
+               });
+             }
+           
+          -  Widget buildLiveEventFlow() {
+          -    return KeepAliveWrapper(
+          -      child: Obx(() {
+          -        if (!AppSettingsController.instance.liveEventFlowEnable.value) {
+          -          return const AppEmptyWidget(message: "重点动态已关闭");
+          -        }
+          -        if (controller.liveEventFlows.isEmpty) {
+          -          return const AppEmptyWidget(message: "暂未捕捉到重复动态");
+          -        }
+          -        return ListView.separated(
+          -          padding: AppStyle.edgeInsetsA12,
+          -          itemCount: controller.liveEventFlows.length,
+          -          separatorBuilder: (_, i) => AppStyle.vGap8,
+          -          itemBuilder: (_, i) {
+          -            final item = controller.liveEventFlows[i];
+          -            return ListTile(
+          -              visualDensity: VisualDensity.compact,
+          -              contentPadding: AppStyle.edgeInsetsL16.copyWith(right: 12),
+          -              leading: const Icon(Remix.pulse_line),
+          -              title: Text(
+          -                item.text,
+          -                maxLines: 2,
+          -                overflow: TextOverflow.ellipsis,
+          -              ),
+          -              trailing: Text(
+          -                "x${item.count}",
+          -                style: Get.textTheme.titleMedium,
+          -              ),
+          -            );
+          -          },
+          -        );
+          -      }),
+          -    );
+          -  }
+          -
+             Widget buildMessageItem(LiveMessage message) {
+               if (message.userName == "LiveSysMessage") {
+                 return Obx(
+          @@ -1323,88 +1268,6 @@ class LiveRoomPage extends GetView<LiveRoomController> {
+                           ),
+                         ),
+                         AppStyle.divider,
+          -              Obx(
+          -                () => SettingsSwitch(
+          -                  title: "重点动态",
+          -                  subtitle: "汇总短时间内重复较多的弹幕内容",
+          -                  value:
+          -                      AppSettingsController.instance.liveEventFlowEnable.value,
+          -                  onChanged: (e) {
+          -                    AppSettingsController.instance.setLiveEventFlowEnable(e);
+          -                    if (!e) {
+          -                      controller.clearLiveEventFlow();
+          -                    }
+          -                  },
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsSwitch(
+          -                  title: "全屏显示重点动态",
+          -                  subtitle: "在播放器全屏时显示当前重复弹幕摘要",
+          -                  value: AppSettingsController
+          -                      .instance.liveEventFlowOverlayEnable.value,
+          -                  onChanged: AppSettingsController
+          -                      .instance.setLiveEventFlowOverlayEnable,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态统计跨度",
+          -                  subtitle: "多少秒内的重复弹幕合并计数",
+          -                  value: AppSettingsController
+          -                      .instance.liveEventFlowWindowSeconds.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinWindowSeconds,
+          -                  max: AppSettingsController.kLiveEventFlowMaxWindowSeconds,
+          -                  step: 5,
+          -                  onChanged: AppSettingsController
+          -                      .instance.setLiveEventFlowWindowSeconds,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态展示时间",
+          -                  subtitle: "一条动态多久没有更新后自动消失",
+          -                  value: AppSettingsController
+          -                      .instance.liveEventFlowDisplaySeconds.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinDisplaySeconds,
+          -                  max: AppSettingsController.kLiveEventFlowMaxDisplaySeconds,
+          -                  step: 1,
+          -                  onChanged: AppSettingsController
+          -                      .instance.setLiveEventFlowDisplaySeconds,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态起显次数",
+          -                  subtitle: "同一句重复达到多少次后进入重点动态",
+          -                  value: AppSettingsController
+          -                      .instance.liveEventFlowMinCount.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinCount,
+          -                  max: AppSettingsController.kLiveEventFlowMaxCount,
+          -                  step: 1,
+          -                  onChanged:
+          -                      AppSettingsController.instance.setLiveEventFlowMinCount,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态保留数量",
+          -                  subtitle: "控制动态页最多保留多少条摘要",
+          -                  value:
+          -                      AppSettingsController.instance.liveEventFlowLimit.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinLimit,
+          -                  max: AppSettingsController.kLiveEventFlowMaxLimit,
+          -                  step: 50,
+          -                  onChanged:
+          -                      AppSettingsController.instance.setLiveEventFlowLimit,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+                         Obx(
+                           () => SettingsSwitch(
+                             title: "重复弹幕过滤",
+          @@ -1500,16 +1363,6 @@ class LiveRoomPage extends GetView<LiveRoomController> {
+                       ],
+                     ),
+                   ),
+          -        if (LiveSubtitleService.instance.uiEnabled) ...[
+          -          Padding(
+          -            padding: AppStyle.edgeInsetsA12,
+          -            child: Text(
+          -              "实时字幕",
+          -              style: Get.textTheme.titleSmall,
+          -            ),
+          -          ),
+          -          buildSubtitleSettingsCard(),
+          -        ],
+                   Padding(
+                     padding: AppStyle.edgeInsetsA12,
+                     child: Text(
+          @@ -1652,16 +1505,6 @@ class LiveRoomPage extends GetView<LiveRoomController> {
+                           controller.showAutoExitSheet();
+                         },
+                       ),
+          -            if (LiveSubtitleService.instance.uiEnabled)
+          -              ListTile(
+          -                leading: const Icon(Icons.subtitles_outlined),
+          -                title: const Text("实时字幕"),
+          -                trailing: const Icon(Icons.chevron_right),
+          -                onTap: () {
+          -                  Get.back();
+          -                  showSubtitleSettingsSheet();
+          -                },
+          -              ),
+                       ListTile(
+                         leading: const Icon(Icons.history_outlined),
+                         title: const Text("观看历史"),
+          @@ -1726,294 +1569,6 @@ class LiveRoomPage extends GetView<LiveRoomController> {
+               );
+             }
+           
+          -  Widget buildSubtitleSettingsCard() {
+          -    if (!LiveSubtitleService.instance.uiEnabled) {
+          -      return const SizedBox.shrink();
+          -    }
+          -    final settings = AppSettingsController.instance;
+          -    return SettingsCard(
+          -      child: Column(
+          -        mainAxisSize: MainAxisSize.min,
+          -        children: [
+          -          Obx(
+          -            () => SettingsSwitch(
+          -              title: "启用实时字幕",
+          -              subtitle:
+          -                  "需要先选择本机模型路径，${LiveSubtitleService.instance.platformStatusLabel}",
+          -              value: settings.liveSubtitleEnable.value,
+          -              onChanged: (e) async {
+          -                if (e) {
+          -                  if (!LiveSubtitleService.instance.canStartRuntime) {
+          -                    SmartDialog.showToast("当前平台暂不支持实时字幕识别");
+          -                    return;
+          -                  }
+          -                  final hasModel = await LiveSubtitleService.instance
+          -                      .validateModelPath(settings.liveSubtitleModelPath.value);
+          -                  if (!hasModel) {
+          -                    SmartDialog.showToast("请先选择有效的字幕模型路径");
+          -                    return;
+          -                  }
+          -                }
+          -                settings.setLiveSubtitleEnable(e);
+          -                await LiveSubtitleService.instance.syncPreviewFromSettings();
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () {
+          -              final modelPath = settings.liveSubtitleModelPath.value;
+          -              final label = modelPath.isEmpty ? "未选择" : p.basename(modelPath);
+          -              return SettingsAction(
+          -                title: "模型关键文件",
+          -                subtitle:
+          -                    LiveSubtitleService.instance.modelPathSubtitle(modelPath),
+          -                value: label,
+          -                onTap: pickSubtitleModelPath,
+          -              );
+          -            },
+          -          ),
+          -          AppStyle.divider,
+          -          SettingsAction(
+          -            title: "模型推荐下载",
+          -            subtitle: "按设备性能选择高级 / 中级 / 甜点级模型",
+          -            onTap: showSubtitleModelRecommendations,
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsMenu<String>(
+          -              title: "字幕语言",
+          -              value: settings.liveSubtitleLanguage.value,
+          -              valueMap: const {
+          -                "auto": "自动",
+          -                "zh": "中文",
+          -                "en": "英语",
+          -                "ja": "日语",
+          -                "ko": "韩语",
+          -              },
+          -              onChanged: (e) async {
+          -                settings.setLiveSubtitleLanguage(e);
+          -                await LiveSubtitleService.instance.syncPreviewFromSettings();
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsNumber(
+          -              title: "字幕字号",
+          -              value: settings.liveSubtitleFontSize.value.toInt(),
+          -              min: 12,
+          -              max: 36,
+          -              unit: "px",
+          -              onChanged: (e) {
+          -                settings.setLiveSubtitleFontSize(e.toDouble());
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsNumber(
+          -              title: "水平位置",
+          -              value: (settings.liveSubtitleOffsetX.value * 100).round(),
+          -              min: 5,
+          -              max: 95,
+          -              unit: "%",
+          -              onChanged: (e) {
+          -                settings.setLiveSubtitleOffset(x: e / 100);
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsNumber(
+          -              title: "垂直位置",
+          -              value: (settings.liveSubtitleOffsetY.value * 100).round(),
+          -              min: 8,
+          -              max: 92,
+          -              unit: "%",
+          -              onChanged: (e) {
+          -                settings.setLiveSubtitleOffset(y: e / 100);
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsMenu<int>(
+          -              title: "字幕颜色",
+          -              value: settings.liveSubtitleColor.value,
+          -              valueMap: const {
+          -                0xffffffff: "白色",
+          -                0xffffeb3b: "黄色",
+          -                0xff80cbc4: "青绿色",
+          -                0xffffb3c7: "粉色",
+          -                0xff111111: "黑色",
+          -              },
+          -              onChanged: (e) {
+          -                settings.setLiveSubtitleColor(e);
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsMenu<int>(
+          -              title: "字幕粗细",
+          -              value: settings.liveSubtitleFontWeight.value,
+          -              valueMap: const {
+          -                4: "正常",
+          -                5: "中等",
+          -                6: "半粗",
+          -                7: "加粗",
+          -                8: "很粗",
+          -              },
+          -              onChanged: (e) {
+          -                settings.setLiveSubtitleFontWeight(e);
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsSwitch(
+          -              title: "字幕背景",
+          -              value: settings.liveSubtitleBackgroundEnable.value,
+          -              onChanged: (e) {
+          -                settings.setLiveSubtitleBackgroundEnable(e);
+          -              },
+          -            ),
+          -          ),
+          -          AppStyle.divider,
+          -          Obx(
+          -            () => SettingsSwitch(
+          -              title: "锁定字幕位置",
+          -              subtitle: "锁定后播放页只显示字幕，鼠标悬停时显示解锁按钮",
+          -              value: settings.liveSubtitlePositionLocked.value,
+          -              onChanged: (e) {
+          -                settings.setLiveSubtitlePositionLocked(e);
+          -              },
+          -            ),
+          -          ),
+          -        ],
+          -      ),
+          -    );
+          -  }
+          -
+          -  void showSubtitleSettingsSheet() {
+          -    if (!LiveSubtitleService.instance.uiEnabled) {
+          -      return;
+          -    }
+          -    showModalBottomSheet(
+          -      context: Get.context!,
+          -      constraints: const BoxConstraints(maxWidth: 600),
+          -      isScrollControlled: true,
+          -      showDragHandle: true,
+          -      useSafeArea: true,
+          -      builder: (context) => Utils.bottomSheetSafeArea(
+          -        child: ListView(
+          -          shrinkWrap: true,
+          -          padding: AppStyle.edgeInsetsA12.copyWith(
+          -            bottom: AppStyle.bottomBarHeight,
+          -          ),
+          -          children: [
+          -            Padding(
+          -              padding: AppStyle.edgeInsetsH12.copyWith(bottom: 8),
+          -              child: Text(
+          -                "实时字幕",
+          -                style: Get.textTheme.titleMedium,
+          -              ),
+          -            ),
+          -            buildSubtitleSettingsCard(),
+          -          ],
+          -        ),
+          -      ),
+          -    );
+          -  }
+          -
+          -  Future<void> pickSubtitleModelPath() async {
+          -    if (!LiveSubtitleService.instance.uiEnabled) {
+          -      return;
+          -    }
+          -    String? selectedPath;
+          -    try {
+          -      final result = await FilePicker.platform.pickFiles(
+          -        dialogTitle: "选择字幕模型关键 onnx 文件",
+          -        type: FileType.custom,
+          -        allowedExtensions: const ["onnx"],
+          -      );
+          -      selectedPath = result?.files.single.path;
+          -    } catch (_) {
+          -      selectedPath = await FilePicker.platform.getDirectoryPath(
+          -        dialogTitle: "选择字幕模型文件夹",
+          -      );
+          -    }
+          -    if (selectedPath == null || selectedPath.isEmpty) {
+          -      return;
+          -    }
+          -    final info = await LiveSubtitleService.instance.inspectModelPath(
+          -      selectedPath,
+          -    );
+          -    if (info == null) {
+          -      SmartDialog.showToast("未识别模型，请选择推荐模型的关键 onnx 文件");
+          -      return;
+          -    }
+          -    if (!info.isValid) {
+          -      SmartDialog.showToast("模型缺少：${info.missingFileNames.join("、")}");
+          -      return;
+          -    }
+          -    AppSettingsController.instance.setLiveSubtitleModelPath(info.keyFilePath);
+          -    await LiveSubtitleService.instance.syncPreviewFromSettings();
+          -  }
+          -
+          -  void showSubtitleModelRecommendations() {
+          -    if (!LiveSubtitleService.instance.uiEnabled) {
+          -      return;
+          -    }
+          -    Get.dialog(
+          -      AlertDialog(
+          -        title: const Text("字幕模型推荐"),
+          -        content: const SingleChildScrollView(
+          -          child: Column(
+          -            mainAxisSize: MainAxisSize.min,
+          -            children: [
+          -              Padding(
+          -                padding: EdgeInsets.only(bottom: 8),
+          -                child: Text(
+          -                  "选一个档位，下载该档位列出的全部文件，放到同一个文件夹；App 里选择关键 onnx 文件。其他 .weights、非 int8 onnx 和 test_wavs 不用下载。蓝奏云/百度网盘镜像链接看 README。",
+          -                  style: TextStyle(fontSize: 12, color: Colors.grey),
+          -                ),
+          -              ),
+          -              _SubtitleModelTile(
+          -                title: "高级（高性能桌面）",
+          -                subtitle:
+          -                    "下载：large-v3-encoder.int8.onnx、large-v3-decoder.int8.onnx、large-v3-tokens.txt。App 里选 encoder 这个 onnx。",
+          -                url:
+          -                    "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-large-v3",
+          -              ),
+          -              _SubtitleModelTile(
+          -                title: "中级（中文直播优先）",
+          -                subtitle:
+          -                    "下载：model.int8.onnx、tokens.txt、config.yaml、am.mvn。App 里选 model.int8.onnx。",
+          -                url:
+          -                    "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14",
+          -              ),
+          -              _SubtitleModelTile(
+          -                title: "甜点级（先试这个）",
+          -                subtitle:
+          -                    "下载：encoder-epoch-99-avg-1.int8.onnx、decoder-epoch-99-avg-1.int8.onnx、joiner-epoch-99-avg-1.int8.onnx、tokens.txt、bpe.model、bpe.vocab。App 里选 encoder 这个 onnx。",
+          -                url:
+          -                    "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
+          -              ),
+          -            ],
+          -          ),
+          -        ),
+          -        actions: [
+          -          TextButton(
+          -            onPressed: () => Get.back(),
+          -            child: const Text("关闭"),
+          -          ),
+          -        ],
+          -      ),
+          -    );
+          -  }
+          -
+             String parseDuration(int sec) {
+               // 转为时分秒
+               var h = sec ~/ 3600;
+          @@ -2029,31 +1584,6 @@ class LiveRoomPage extends GetView<LiveRoomController> {
+             }
+           }
+           
+          -class _SubtitleModelTile extends StatelessWidget {
+          -  final String title;
+          -  final String subtitle;
+          -  final String url;
+          -
+          -  const _SubtitleModelTile({
+          -    required this.title,
+          -    required this.subtitle,
+          -    required this.url,
+          -  });
+          -
+          -  @override
+          -  Widget build(BuildContext context) {
+          -    return ListTile(
+          -      contentPadding: EdgeInsets.zero,
+          -      title: Text(title),
+          -      subtitle: Text(subtitle),
+          -      trailing: const Icon(Icons.open_in_new),
+          -      onTap: () {
+          -        launchUrlString(url, mode: LaunchMode.externalApplication);
+          -      },
+          -    );
+          -  }
+          -}
+          -
+           class _InteractiveChatText extends StatelessWidget {
+             static final RegExp _emojiTokenPattern = RegExp(r'\[[^\[\]]{1,16}\]');
+           
+          diff --git a/simple_live_app/lib/modules/live_room/player/player_controls.dart b/simple_live_app/lib/modules/live_room/player/player_controls.dart
+          index a30aaf5..8edb237 100644
+          --- a/simple_live_app/lib/modules/live_room/player/player_controls.dart
+          +++ b/simple_live_app/lib/modules/live_room/player/player_controls.dart
+          @@ -13,7 +13,6 @@ import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+           import 'package:simple_live_app/app/utils.dart';
+           import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
+           import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
+          -import 'package:simple_live_app/services/live_subtitle_service.dart';
+           import 'package:simple_live_app/widgets/corner_clock.dart';
+           import 'package:simple_live_app/widgets/superchat_card.dart';
+           import 'package:simple_live_core/simple_live_core.dart';
+          @@ -69,7 +68,6 @@ Widget buildFullControls(
+                     controller,
+                     enableQuickAccessLongPress: true,
+                   ),
+          -        _buildLiveSubtitleOverlay(videoState.context, controller),
+                   _buildFullTopBar(
+                     controller,
+                     padding: padding,
+          @@ -143,7 +141,6 @@ Widget buildControls(
+                   _buildPlayerSuperChatOverlay(controller),
+                   _buildBufferingIndicator(videoState),
+                   _buildGestureLayer(controller),
+          -        _buildLiveSubtitleOverlay(videoState.context, controller),
+                   _buildNormalBottomBar(
+                     controller,
+                     isPortrait: isPortrait,
+          @@ -190,159 +187,6 @@ Widget _buildPlayerSuperChatOverlay(LiveRoomController controller) {
+             });
+           }
+           
+          -Widget _buildLiveSubtitleOverlay(
+          -  BuildContext _,
+          -  LiveRoomController controller,
+          -) =>
+          -    _LiveSubtitleOverlay(controller: controller);
+          -
+          -class _LiveSubtitleOverlay extends StatefulWidget {
+          -  final LiveRoomController controller;
+          -
+          -  const _LiveSubtitleOverlay({
+          -    required this.controller,
+          -  });
+          -
+          -  @override
+          -  State<_LiveSubtitleOverlay> createState() => _LiveSubtitleOverlayState();
+          -}
+          -
+          -class _LiveSubtitleOverlayState extends State<_LiveSubtitleOverlay> {
+          -  bool _hovering = false;
+          -
+          -  @override
+          -  Widget build(BuildContext context) {
+          -    if (!LiveSubtitleService.instance.uiEnabled) {
+          -      return const SizedBox.shrink();
+          -    }
+          -    return Obx(() {
+          -      final controller = widget.controller;
+          -      final settings = AppSettingsController.instance;
+          -      if (!settings.liveSubtitleEnable.value ||
+          -          settings.liveSubtitleModelPath.value.trim().isEmpty ||
+          -          LiveSubtitleService.instance.subtitleText.value.trim().isEmpty) {
+          -        return const SizedBox.shrink();
+          -      }
+          -
+          -      final mediaQuery = MediaQuery.of(context);
+          -      final padding = controller.fullScreenState.value
+          -          ? _fullScreenControlPadding(context)
+          -          : mediaQuery.padding;
+          -      final alignment = Alignment(
+          -        settings.liveSubtitleOffsetX.value * 2 - 1,
+          -        settings.liveSubtitleOffsetY.value * 2 - 1,
+          -      );
+          -      final positionedPadding = EdgeInsets.only(
+          -        left: padding.left + 24,
+          -        right: padding.right + 24,
+          -        top: padding.top + 24,
+          -        bottom: padding.bottom + 24,
+          -      );
+          -      final subtitleColor = Color(settings.liveSubtitleColor.value);
+          -      final locked = settings.liveSubtitlePositionLocked.value;
+          -      final showUnlockButton = locked && _hovering;
+          -
+          -      return Positioned.fill(
+          -        child: Padding(
+          -          padding: positionedPadding,
+          -          child: Align(
+          -            alignment: alignment,
+          -            child: MouseRegion(
+          -              onEnter: (_) => setState(() => _hovering = true),
+          -              onExit: (_) => setState(() => _hovering = false),
+          -              child: GestureDetector(
+          -                behavior: HitTestBehavior.deferToChild,
+          -                onLongPress: locked
+          -                    ? () {
+          -                        settings.setLiveSubtitlePositionLocked(false);
+          -                        SmartDialog.showToast("字幕位置已解锁");
+          -                      }
+          -                    : null,
+          -                onPanUpdate: locked
+          -                    ? null
+          -                    : (details) {
+          -                        final size = mediaQuery.size;
+          -                        if (size.width <= 0 || size.height <= 0) {
+          -                          return;
+          -                        }
+          -                        settings.setLiveSubtitleOffset(
+          -                          x: settings.liveSubtitleOffsetX.value +
+          -                              details.delta.dx / size.width,
+          -                          y: settings.liveSubtitleOffsetY.value +
+          -                              details.delta.dy / size.height,
+          -                        );
+          -                      },
+          -                child: Stack(
+          -                  clipBehavior: Clip.none,
+          -                  children: [
+          -                    ConstrainedBox(
+          -                      constraints: const BoxConstraints(maxWidth: 720),
+          -                      child: DecoratedBox(
+          -                        decoration: BoxDecoration(
+          -                          color: settings.liveSubtitleBackgroundEnable.value
+          -                              ? Colors.black.withAlpha(140)
+          -                              : Colors.transparent,
+          -                          borderRadius: AppStyle.radius8,
+          -                        ),
+          -                        child: Padding(
+          -                          padding: AppStyle.edgeInsetsA8,
+          -                          child: Text(
+          -                            LiveSubtitleService.instance.subtitleText.value,
+          -                            textAlign: TextAlign.center,
+          -                            maxLines: 2,
+          -                            overflow: TextOverflow.ellipsis,
+          -                            style: TextStyle(
+          -                              color: subtitleColor,
+          -                              fontSize: settings.liveSubtitleFontSize.value,
+          -                              fontWeight:
+          -                                  settings.liveSubtitleResolvedFontWeight,
+          -                              shadows: const [
+          -                                Shadow(
+          -                                  color: Colors.black,
+          -                                  blurRadius: 4,
+          -                                ),
+          -                              ],
+          -                            ),
+          -                          ),
+          -                        ),
+          -                      ),
+          -                    ),
+          -                    if (showUnlockButton)
+          -                      Positioned(
+          -                        right: -12,
+          -                        top: -12,
+          -                        child: Material(
+          -                          color: Colors.black54,
+          -                          borderRadius: BorderRadius.circular(18),
+          -                          child: InkWell(
+          -                            borderRadius: BorderRadius.circular(18),
+          -                            onTap: () {
+          -                              settings.setLiveSubtitlePositionLocked(false);
+          -                              SmartDialog.showToast("字幕位置已解锁");
+          -                            },
+          -                            child: const SizedBox(
+          -                              width: 32,
+          -                              height: 32,
+          -                              child: Icon(
+          -                                Icons.lock_open_outlined,
+          -                                color: Colors.white,
+          -                                size: 18,
+          -                              ),
+          -                            ),
+          -                          ),
+          -                        ),
+          -                      ),
+          -                  ],
+          -                ),
+          -              ),
+          -            ),
+          -          ),
+          -        ),
+          -      );
+          -    });
+          -  }
+          -}
+          -
+           Widget _buildBufferingIndicator(VideoState videoState) {
+             return Center(
+               child: StreamBuilder<bool>(
+          diff --git a/simple_live_app/lib/modules/settings/danmu_settings_page.dart b/simple_live_app/lib/modules/settings/danmu_settings_page.dart
+          index 3a96ae1..cc96f0c 100644
+          --- a/simple_live_app/lib/modules/settings/danmu_settings_page.dart
+          +++ b/simple_live_app/lib/modules/settings/danmu_settings_page.dart
+          @@ -359,85 +359,6 @@ class DanmuSettingsView extends GetView<AppSettingsController> {
+                       ],
+                     ),
+                   ),
+          -        Padding(
+          -          padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
+          -          child: Text(
+          -            "重点动态",
+          -            style: Get.textTheme.titleSmall,
+          -          ),
+          -        ),
+          -        SettingsCard(
+          -          child: Column(
+          -            mainAxisSize: MainAxisSize.min,
+          -            children: [
+          -              Obx(
+          -                () => SettingsSwitch(
+          -                  title: "重点动态",
+          -                  subtitle: "汇总短时间内重复较多的弹幕内容",
+          -                  value: controller.liveEventFlowEnable.value,
+          -                  onChanged: controller.setLiveEventFlowEnable,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsSwitch(
+          -                  title: "全屏显示重点动态",
+          -                  subtitle: "在播放器全屏时显示当前重复弹幕摘要",
+          -                  value: controller.liveEventFlowOverlayEnable.value,
+          -                  onChanged: controller.setLiveEventFlowOverlayEnable,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态统计跨度",
+          -                  subtitle: "多少秒内的重复弹幕合并计数",
+          -                  value: controller.liveEventFlowWindowSeconds.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinWindowSeconds,
+          -                  max: AppSettingsController.kLiveEventFlowMaxWindowSeconds,
+          -                  step: 5,
+          -                  onChanged: controller.setLiveEventFlowWindowSeconds,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态展示时间",
+          -                  subtitle: "一条动态多久没有更新后自动消失",
+          -                  value: controller.liveEventFlowDisplaySeconds.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinDisplaySeconds,
+          -                  max: AppSettingsController.kLiveEventFlowMaxDisplaySeconds,
+          -                  step: 1,
+          -                  onChanged: controller.setLiveEventFlowDisplaySeconds,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态起显次数",
+          -                  subtitle: "同一句重复达到多少次后进入重点动态",
+          -                  value: controller.liveEventFlowMinCount.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinCount,
+          -                  max: AppSettingsController.kLiveEventFlowMaxCount,
+          -                  step: 1,
+          -                  onChanged: controller.setLiveEventFlowMinCount,
+          -                ),
+          -              ),
+          -              AppStyle.divider,
+          -              Obx(
+          -                () => SettingsNumber(
+          -                  title: "动态保留数量",
+          -                  subtitle: "控制动态页最多保留多少条摘要",
+          -                  value: controller.liveEventFlowLimit.value,
+          -                  min: AppSettingsController.kLiveEventFlowMinLimit,
+          -                  max: AppSettingsController.kLiveEventFlowMaxLimit,
+          -                  step: 50,
+          -                  onChanged: controller.setLiveEventFlowLimit,
+          -                ),
+          -              ),
+          -            ],
+          -          ),
+          -        ),
+                   Padding(
+                     padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
+                     child: Text(
+          diff --git a/simple_live_app/lib/modules/settings/indexed_settings/indexed_settings_page.dart b/simple_live_app/lib/modules/settings/indexed_settings/indexed_settings_page.dart
+          index c7d2006..fa38e5a 100644
+          --- a/simple_live_app/lib/modules/settings/indexed_settings/indexed_settings_page.dart
+          +++ b/simple_live_app/lib/modules/settings/indexed_settings/indexed_settings_page.dart
+          @@ -30,7 +30,7 @@ class IndexedSettingsPage extends GetView<IndexedSettingsController> {
+                         () => ReorderableListView(
+                           shrinkWrap: true,
+                           physics: const NeverScrollableScrollPhysics(),
+          -                onReorderItem: controller.updateHomeSort,
+          +                onReorder: (from, to) => controller.updateHomeSort(from, to > from ? to - 1 : to),
+                           children: controller.homeSort.map(
+                             (key) {
+                               var e = Constant.allHomePages[key]!;
+          @@ -58,7 +58,7 @@ class IndexedSettingsPage extends GetView<IndexedSettingsController> {
+                         () => ReorderableListView(
+                           shrinkWrap: true,
+                           physics: const NeverScrollableScrollPhysics(),
+          -                onReorderItem: controller.updateSiteSort,
+          +                onReorder: (from, to) => controller.updateSiteSort(from, to > from ? to - 1 : to),
+                           children: controller.siteSort.map(
+                             (key) {
+                               var e = Sites.allSites[key]!;
+          diff --git a/simple_live_app/lib/modules/settings/play_settings_page.dart b/simple_live_app/lib/modules/settings/play_settings_page.dart
+          index b188eb7..8b620d1 100644
+          --- a/simple_live_app/lib/modules/settings/play_settings_page.dart
+          +++ b/simple_live_app/lib/modules/settings/play_settings_page.dart
+          @@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
+           import 'package:get/get.dart';
+           import 'package:simple_live_app/app/app_style.dart';
+           import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+          +import 'package:simple_live_app/services/background_playback_service.dart';
+          +import 'package:simple_live_app/routes/route_path.dart';
+          +import 'package:simple_live_app/widgets/settings/settings_action.dart';
+           import 'package:simple_live_app/widgets/settings/settings_card.dart';
+           import 'package:simple_live_app/widgets/settings/settings_menu.dart';
+           import 'package:simple_live_app/widgets/settings/settings_number.dart';
+          @@ -19,7 +22,7 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                   title: const Text("直播间设置"),
+                 ),
+                 body: ListView(
+          -        padding: AppStyle.edgeInsetsA12,
+          +        padding: AppStyle.pagePadding(),
+                   children: [
+                     Padding(
+                       padding: AppStyle.edgeInsetsA12.copyWith(top: 0),
+          @@ -34,14 +37,36 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                         children: [
+                           Obx(
+                             () => SettingsSwitch(
+          -                    title: "硬件解码",
+          +                    title: "省电模式",
+          +                    subtitle: "降低发热：简化视频缩放算法、弹幕帧率限 60、关闭弹幕描边、"
+          +                        "放宽播放检测频率、限制多开数量；画质略降，进入下一个直播间后生效",
+          +                    value: controller.powerSaveMode.value,
+          +                    onChanged: controller.setPowerSaveMode,
+          +                  ),
+          +                ),
+          +                AppStyle.divider,
+          +                Obx(
+          +                  () => SettingsSwitch(
+          +                    title: Platform.isIOS ? "硬件加速" : "硬件解码",
+                               value: controller.hardwareDecode.value,
+          -                    subtitle: "播放失败可尝试关闭此选项",
+          +                    subtitle: Platform.isIOS
+          +                        ? "建议保持开启；关闭后更耗电，仅在排查黑屏时临时使用"
+          +                        : "播放失败可尝试关闭此选项",
+                               onChanged: (e) {
+                                 controller.setHardwareDecode(e);
+                               },
+                             ),
+                           ),
+          +                if (Platform.isIOS) AppStyle.divider,
+          +                if (Platform.isIOS)
+          +                  Obx(
+          +                    () => SettingsSwitch(
+          +                      title: "原画省电优化",
+          +                      subtitle: "限制渲染纹理不超过屏幕实际像素，不降低直播源清晰度；异常时可关闭",
+          +                      value: controller.iosOriginalQualityPowerSaving.value,
+          +                      onChanged: controller.setIosOriginalQualityPowerSaving,
+          +                    ),
+          +                  ),
+                           if (Platform.isAndroid) AppStyle.divider,
+                           Obx(
+                             () => Visibility(
+          @@ -72,16 +97,6 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                           //   ),
+                           // ),
+                           AppStyle.divider,
+          -                Obx(
+          -                  () => SettingsSwitch(
+          -                    title: "进入后台自动暂停",
+          -                    value: controller.playerAutoPause.value,
+          -                    onChanged: (e) {
+          -                      controller.setPlayerAutoPause(e);
+          -                    },
+          -                  ),
+          -                ),
+          -                AppStyle.divider,
+                           Obx(
+                             () => SettingsMenu<int>(
+                               title: "画面尺寸",
+          @@ -98,6 +113,24 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                               },
+                             ),
+                           ),
+          +                if (Platform.isAndroid) AppStyle.divider,
+          +                if (Platform.isAndroid)
+          +                  Obx(
+          +                    () => SettingsMenu<String>(
+          +                      title: "全屏方向",
+          +                      subtitle:
+          +                          "平板锁定竖屏时选“强制横屏”；Android 16 大屏设备会忽略应用的强制方向请求",
+          +                      value: controller.fullscreenOrientation.value,
+          +                      valueMap: const {
+          +                        "smart": "智能（推荐）",
+          +                        "landscape": "强制横屏",
+          +                        "system": "跟随系统",
+          +                      },
+          +                      onChanged: (e) {
+          +                        controller.setFullscreenOrientation(e);
+          +                      },
+          +                    ),
+          +                  ),
+                           AppStyle.divider,
+                           Obx(
+                             () => SettingsSwitch(
+          @@ -133,6 +166,74 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                             ),
+                           ),
+                           AppStyle.divider,
+          +                Obx(
+          +                  () => SettingsSwitch(
+          +                    title: "关播后自动换下一个直播间",
+          +                    subtitle: "当前房间确认已下播后，自动切到关注列表里下一个正在直播的房间",
+          +                    value: controller.autoSwitchNextOnLiveEnd.value,
+          +                    onChanged: (e) {
+          +                      controller.setAutoSwitchNextOnLiveEnd(e);
+          +                    },
+          +                  ),
+          +                ),
+          +                AppStyle.divider,
+          +                Obx(
+          +                  () => SettingsSwitch(
+          +                    title: "播放失败后自动换下一个直播间",
+          +                    subtitle: "当前房间重试和线路切换都失败后，自动切到下一个正在直播的房间",
+          +                    value: controller.autoSwitchNextOnPlaybackFailure.value,
+          +                    onChanged: (e) {
+          +                      controller.setAutoSwitchNextOnPlaybackFailure(e);
+          +                    },
+          +                  ),
+          +                ),
+          +                AppStyle.divider,
+          +                Obx(
+          +                  () => SettingsSwitch(
+          +                    title: "允许后台继续播放",
+          +                    subtitle: "移动端仍可能被系统省电策略关闭，返回前台时会尽量自动恢复",
+          +                    value: controller.allowBackgroundPlayback.value,
+          +                    onChanged: (e) {
+          +                      controller.setAllowBackgroundPlayback(e);
+          +                    },
+          +                  ),
+          +                ),
+          +                if (Platform.isAndroid) AppStyle.divider,
+          +                if (Platform.isAndroid)
+          +                  Obx(
+          +                    () => SettingsSwitch(
+          +                      title: "与其他应用同时播放",
+          +                      subtitle:
+          +                          "开启后不再申请音频焦点，可能与其它应用同时出声；来电、蓝牙/车机等场景可能异常",
+          +                      value: controller.allowConcurrentAudio.value,
+          +                      onChanged: (e) {
+          +                        controller.setAllowConcurrentAudio(e);
+          +                        BackgroundPlaybackService.instance
+          +                            .applyAudioFocusPreference(requestAudioFocus: !e);
+          +                      },
+          +                    ),
+          +                  ),
+          +                if (Platform.isAndroid || Platform.isIOS) AppStyle.divider,
+          +                if (Platform.isAndroid || Platform.isIOS)
+          +                  SettingsAction(
+          +                    title: "后台保活设置指引",
+          +                    subtitle: "按手机品牌设置自启动与电池策略，避免后台被清理",
+          +                    onTap: () => Get.toNamed(
+          +                      RoutePath.kSettingsBackgroundKeepalive,
+          +                    ),
+          +                  ),
+          +                AppStyle.divider,
+          +                Obx(
+          +                  () => SettingsSwitch(
+          +                    title: "滑动调节音量/亮度",
+          +                    subtitle: "播放页左右两侧上下滑动调节亮度和音量",
+          +                    value: controller.playerGestureControlEnable.value,
+          +                    onChanged: (e) {
+          +                      controller.setPlayerGestureControlEnable(e);
+          +                    },
+          +                  ),
+          +                ),
+          +                AppStyle.divider,
+                           Obx(
+                             () => Visibility(
+                               visible: Platform.isAndroid,
+          @@ -145,6 +246,20 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                               ),
+                             ),
+                           ),
+          +                if (Platform.isAndroid) AppStyle.divider,
+          +                Obx(
+          +                  () => Visibility(
+          +                    visible: Platform.isAndroid,
+          +                    child: SettingsSwitch(
+          +                      title: "退出时自动小窗",
+          +                      subtitle: "按 Home 键或系统手势退到后台时进入小窗；应用内返回仍回到主页",
+          +                      value: controller.autoPipOnExit.value,
+          +                      onChanged: (e) {
+          +                        controller.setAutoPipOnExit(e);
+          +                      },
+          +                    ),
+          +                  ),
+          +                ),
+                           AppStyle.divider,
+                           Obx(
+                             () => SettingsSwitch(
+          @@ -158,6 +273,65 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                         ],
+                       ),
+                     ),
+          +          // 音量增强
+          +          Padding(
+          +            padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
+          +            child: Text(
+          +              "音量",
+          +              style: Get.textTheme.titleSmall,
+          +            ),
+          +          ),
+          +          SettingsCard(
+          +            child: Column(
+          +              children: [
+          +                Obx(
+          +                  () => SettingsSwitch(
+          +                    title: "音量增强（0-300%）",
+          +                    subtitle:
+          +                        "开启后音量上限扩展至 300%，超过 100% 为播放器软件增益，部分直播间音量偏小时有用；音源响度大时可能破音",
+          +                    value: controller.volumeBoostEnable.value,
+          +                    onChanged: controller.setVolumeBoostEnable,
+          +                  ),
+          +                ),
+          +              ],
+          +            ),
+          +          ),
+          +          // 全屏四角时钟
+          +          Padding(
+          +            padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
+          +            child: Text(
+          +              "四角时钟",
+          +              style: Get.textTheme.titleSmall,
+          +            ),
+          +          ),
+          +          SettingsCard(
+          +            child: Column(
+          +              children: [
+          +                Obx(
+          +                  () => SettingsSwitch(
+          +                    title: "全屏四角时钟",
+          +                    subtitle: "在全屏直播画面角落常驻显示当前时间，不随控制栏隐藏",
+          +                    value: controller.playerClockEnable.value,
+          +                    onChanged: controller.setPlayerClockEnable,
+          +                  ),
+          +                ),
+          +                AppStyle.divider,
+          +                Obx(
+          +                  () => SettingsMenu<int>(
+          +                    title: "时钟位置",
+          +                    value: controller.playerClockPosition.value,
+          +                    valueMap: const {
+          +                      0: "左上角",
+          +                      1: "右上角",
+          +                      2: "左下角",
+          +                      3: "右下角",
+          +                    },
+          +                    onChanged: controller.setPlayerClockPosition,
+          +                  ),
+          +                ),
+          +              ],
+          +            ),
+          +          ),
+                     Padding(
+                       padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
+                       child: Text(
+          @@ -176,6 +350,7 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                                 0: "最低",
+                                 1: "中等",
+                                 2: "最高",
+          +                      3: "记住上次",
+                               },
+                               onChanged: (e) {
+                                 controller.setQualityLevel(e);
+          @@ -191,6 +366,7 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
+                                 0: "最低",
+                                 1: "中等",
+                                 2: "最高",
+          +                      3: "记住上次",
+                               },
+                               onChanged: (e) {
+                                 controller.setQualityLevelCellular(e);
+          diff --git a/simple_live_app/lib/routes/app_pages.dart b/simple_live_app/lib/routes/app_pages.dart
+          index c60e5da..8de42aa 100644
+          --- a/simple_live_app/lib/routes/app_pages.dart
+          +++ b/simple_live_app/lib/routes/app_pages.dart
+          @@ -1,6 +1,7 @@
+           // ignore_for_file: prefer_inlined_adds
+           
+           import 'package:get/get.dart';
+          +import 'package:simple_live_app/modules/settings/background_keepalive/background_keepalive_page.dart';
+           import 'package:simple_live_app/modules/category/detail/category_detail_controller.dart';
+           import 'package:simple_live_app/modules/category/detail/category_detail_page.dart';
+           import 'package:simple_live_app/modules/indexed/indexed_controller.dart';
+          @@ -50,6 +51,7 @@ import 'route_path.dart';
+           class AppPages {
+             AppPages._();
+             static final routes = [
+          +    GetPage(name: RoutePath.kSettingsBackgroundKeepalive, page: () => const BackgroundKeepalivePage()),
+               // 首页
+               GetPage(
+                 name: RoutePath.kIndex,
+          diff --git a/simple_live_app/lib/routes/route_path.dart b/simple_live_app/lib/routes/route_path.dart
+          index 63e9435..07a74a0 100644
+          --- a/simple_live_app/lib/routes/route_path.dart
+          +++ b/simple_live_app/lib/routes/route_path.dart
+          @@ -1,5 +1,6 @@
+           /// 路由路径
+           class RoutePath {
+          +  static const kSettingsBackgroundKeepalive = "/settings/background_keepalive";
+             /// 首页
+             static const kIndex = "/index";
+           
+          diff --git a/simple_live_app/lib/services/local_storage_service.dart b/simple_live_app/lib/services/local_storage_service.dart
+          index ab32484..6989e79 100644
+          --- a/simple_live_app/lib/services/local_storage_service.dart
+          +++ b/simple_live_app/lib/services/local_storage_service.dart
+          @@ -89,15 +89,6 @@ class LocalStorageService extends GetxService {
+             static const String kAutoFullScreen = "AutoFullScreen";
+             static const String kAutoPipOnExit = "AutoPipOnExit";
+             static const String kPlayerShowSuperChat = "PlayerShowSuperChat";
+          -  static const String kLiveEventFlowEnable = "LiveEventFlowEnable";
+          -  static const String kLiveEventFlowLimit = "LiveEventFlowLimit";
+          -  static const String kLiveEventFlowOverlayEnable =
+          -      "LiveEventFlowOverlayEnable";
+          -  static const String kLiveEventFlowWindowSeconds =
+          -      "LiveEventFlowWindowSeconds";
+          -  static const String kLiveEventFlowDisplaySeconds =
+          -      "LiveEventFlowDisplaySeconds";
+          -  static const String kLiveEventFlowMinCount = "LiveEventFlowMinCount";
+             static const String kPlayerVolume = "PlayerVolume";
+             static const String kVolumeBoostEnable = "VolumeBoostEnable";
+             static const String kPIPHideDanmu = "PIPHideDanmu";
+          @@ -145,20 +136,6 @@ class LocalStorageService extends GetxService {
+             static const String kWebDAVLastRecoverTime = "kWebDAVLastRecoverTime";
+             static const String kSyncServerUrl = "SyncServerUrl";
+             static const String kSyncProxyUrl = "SyncProxyUrl";
+          -  static const String kLiveSubtitleEnable = "LiveSubtitleEnable";
+          -  static const String kLiveSubtitleModelPath = "LiveSubtitleModelPath";
+          -  static const String kLiveSubtitleLanguage = "LiveSubtitleLanguage";
+          -  static const String kLiveSubtitleFontSize = "LiveSubtitleFontSize";
+          -  static const String kLiveSubtitlePosition = "LiveSubtitlePosition";
+          -  static const String kLiveSubtitleOffsetX = "LiveSubtitleOffsetX";
+          -  static const String kLiveSubtitleOffsetY = "LiveSubtitleOffsetY";
+          -  static const String kLiveSubtitleColor = "LiveSubtitleColor";
+          -  static const String kLiveSubtitleFontWeight = "LiveSubtitleFontWeight";
+          -  static const String kLiveSubtitleBackgroundEnable =
+          -      "LiveSubtitleBackgroundEnable";
+          -  static const String kLiveSubtitlePositionLocked =
+          -      "LiveSubtitlePositionLocked";
+          -  static const String kLiveSubtitleStartupGuard = "LiveSubtitleStartupGuard";
+           
+             // 小窗弹幕设置
+             static const String kSmallWindowDanmuScale = "SmallWindowDanmuScale";
+          diff --git a/simple_live_app/pubspec.yaml b/simple_live_app/pubspec.yaml
+          index 7ec9bb9..faf0f13 100644
+          --- a/simple_live_app/pubspec.yaml
+          +++ b/simple_live_app/pubspec.yaml
+          @@ -1,5 +1,5 @@
+           name: simple_live_app
+          -version: 1.13.3+11303
+          +version: 1.11.7+11107
+           publish_to: none
+           description: "Simple Live APP"
+           environment:
+          @@ -71,6 +71,7 @@ dependencies:
+             shelf_router: ^1.1.4
+             network_info_plus: ^7.0.0
+             web_socket_channel: ^3.0.1 #远程同步WebSocket
+          +  signalr_netcore: ^1.4.4
+           
+             # 视频播放
+             # 2.0.1 fixes Windows video texture callbacks being sent from a worker thread.
+          @@ -82,7 +83,6 @@ dependencies:
+               sdk: flutter
+             flutter_localizations:
+               sdk: flutter
+          -  sherpa_onnx: 1.13.4
+           
+           dev_dependencies:
+             flutter_lints: ^2.0.0
+          @@ -93,11 +93,8 @@ dev_dependencies:
+               sdk: flutter
+           
+           dependency_overrides:
+          -  sherpa_onnx_ios: 1.13.4
+             canvas_danmaku:
+               path: ../third_party/canvas_danmaku
+          -  media_kit_libs_windows_video:
+          -    path: ../third_party/media_kit_libs_windows_video
+             # Synchronous VideoOutput disposal on Windows to fix fast-fail on exit.
+             media_kit_video:
+               path: ../third_party/media_kit_video
+          diff --git a/simple_live_app/test/settings_backport_test.dart b/simple_live_app/test/settings_backport_test.dart
+          new file mode 100644
+          index 0000000..897a17a
+          --- /dev/null
+          +++ b/simple_live_app/test/settings_backport_test.dart
+          @@ -0,0 +1,46 @@
+          +import 'dart:io';
+          +
+          +import 'package:flutter_test/flutter_test.dart';
+          +import 'package:get/get.dart';
+          +import 'package:hive/hive.dart';
+          +import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+          +import 'package:simple_live_app/services/local_storage_service.dart';
+          +
+          +void main() {
+          +  TestWidgetsFlutterBinding.ensureInitialized();
+          +  late Directory temp;
+          +  late AppSettingsController settings;
+          +
+          +  setUp(() async {
+          +    temp = await Directory.systemTemp.createTemp('simple-live-settings-test');
+          +    Hive.init(temp.path);
+          +    final storage = Get.put(LocalStorageService());
+          +    await storage.init();
+          +    await storage.setValue(LocalStorageService.kUpdateFollowThreadCount, 12);
+          +    settings = Get.put(AppSettingsController());
+          +  });
+          +  tearDown(() async {
+          +    Get.reset();
+          +    await Hive.close();
+          +    await temp.delete(recursive: true);
+          +  });
+          +
+          +  test('power saving reaches renderer settings and survives reopening', () async {
+          +    expect(settings.updateFollowThreadCount.value, 12);
+          +    settings.setPowerSaveMode(true);
+          +    await LocalStorageService.instance.settingsBox.flush();
+          +    expect(settings.effectiveDanmuMaxFps, 60);
+          +    expect(settings.effectiveDanmuStroke, false);
+          +    expect(LocalStorageService.instance.getValue(LocalStorageService.kPowerSaveMode, false), true);
+          +    final restored = AppSettingsController()..onInit();
+          +    expect(restored.powerSaveMode.value, true);
+          +    expect(restored.danmuEnable.value, settings.danmuEnable.value);
+          +  });
+          +  test('per-platform delay survives reopening', () async {
+          +    await settings.setDanmuDelayMs(300);
+          +    await settings.setDanmuDelayMs(850, siteId: 'huya');
+          +    final restored = AppSettingsController()..onInit();
+          +    expect(restored.getDanmuDelayMs('huya'), 850);
+          +    expect(restored.getDanmuDelayMs('douyu'), 300);
+          +  });
+          +}
+          diff --git a/simple_live_app/test/settings_page_backport_test.dart b/simple_live_app/test/settings_page_backport_test.dart
+          new file mode 100644
+          index 0000000..cd52560
+          --- /dev/null
+          +++ b/simple_live_app/test/settings_page_backport_test.dart
+          @@ -0,0 +1,43 @@
+          +import 'package:flutter/material.dart';
+          +import 'package:flutter_test/flutter_test.dart';
+          +import 'package:get/get.dart';
+          +import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+          +import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
+          +import 'package:simple_live_app/modules/settings/play_settings_page.dart';
+          +import 'package:simple_live_app/services/local_storage_service.dart';
+          +
+          +class InMemoryStorage extends LocalStorageService {
+          +  final values = <dynamic, dynamic>{};
+          +  @override
+          +  Future setValue<T>(dynamic key, T value) async => values[key] = value;
+          +}
+          +
+          +class PageSettings extends AppSettingsController {
+          +  @override
+          +  // This in-memory UI fixture skips the real Hive initialization.
+          +  // ignore: must_call_super
+          +  void onInit() {}
+          +}
+          +
+          +void main() {
+          +  testWidgets('both settings pages render and the power-saving switch updates danmu', (tester) async {
+          +    final db = Get.put<LocalStorageService>(InMemoryStorage());
+          +    final settings = Get.put<AppSettingsController>(PageSettings());
+          +    addTearDown(Get.reset);
+          +    await tester.pumpWidget(GetMaterialApp(home: const PlaySettingsPage(), getPages: [GetPage(name: '/danmu', page: () => const DanmuSettingsPage())]));
+          +    expect(find.textContaining("实时字幕"), findsNothing);
+          +    expect(find.text("弹幕显示优化"), findsNothing);
+          +    final power = find.widgetWithText(SwitchListTile, '省电模式');
+          +    expect(power, findsOneWidget);
+          +    await tester.tap(power);
+          +    await tester.pump();
+          +    expect(settings.effectiveDanmuMaxFps, 60);
+          +    expect(settings.effectiveDanmuStroke, false);
+          +    expect((db as InMemoryStorage).values[LocalStorageService.kPowerSaveMode], true);
+          +    Get.toNamed('/danmu');
+          +    await tester.pumpAndSettle();
+          +    expect(find.text('启用弹幕屏蔽'), findsOneWidget);
+          +    expect(find.text('重复弹幕过滤'), findsOneWidget);
+          +    expect(find.textContaining('重点动态'), findsNothing);
+          +  });
+          +}
+          SETTINGS_PATCH
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          cache: true
+      - name: Build iPhone IPA
+        working-directory: simple_live_app
+        run: |
+          set -eu
+          flutter pub get
+          flutter build ios --release --no-codesign
+          mkdir -p build/unsigned/Payload
+          ditto build/ios/iphoneos/Runner.app build/unsigned/Payload/Runner.app
+          cd build/unsigned
+          ditto -c -k --keepParent Payload SimpleLive-1.11.7-trimmed.ipa
+          unzip -tq SimpleLive-1.11.7-trimmed.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SimpleLive-1.11.7-trimmed-iPhone
+          path: simple_live_app/build/unsigned/SimpleLive-1.11.7-trimmed.ipa
+          if-no-files-found: error
