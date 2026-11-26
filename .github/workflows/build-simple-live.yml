@@ -1,0 +1,219 @@
+name: Build Simple Live classic follow IPA
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Get Simple Live 1.13.3
+        uses: actions/checkout@v4
+        with:
+          repository: June6699/dart_simple_live
+          ref: e05191afb6da17a5815808bb5815e8d03ebbf748
+          persist-credentials: false
+      - name: Get original 1.11.7 follow page
+        uses: actions/checkout@v4
+        with:
+          repository: xiaoyaocz/dart_simple_live
+          ref: bccd2ba2e77bc34b3e3a0897f1cb5e0b402afd2b
+          path: classic
+          persist-credentials: false
+      - name: Install the classic follow page
+        shell: bash
+        run: |
+          set -eu
+          page=simple_live_app/lib/modules/follow_user
+          cp "classic/$page/follow_user_controller.dart" "$page/"
+          cp "classic/$page/follow_user_page.dart" "$page/"
+          cp classic/simple_live_app/lib/widgets/follow_user_item.dart "$page/classic_follow_user_item.dart"
+          git apply --whitespace=nowarn - <<'CLASSIC_PATCH'
+          --- a/simple_live_app/lib/modules/follow_user/follow_user_page.dart
+          +++ b/simple_live_app/lib/modules/follow_user/follow_user_page.dart
+          @@ -10,7 +10,7 @@
+           import 'package:simple_live_app/routes/app_navigation.dart';
+           import 'package:simple_live_app/services/follow_service.dart';
+           import 'package:simple_live_app/widgets/filter_button.dart';
+          -import 'package:simple_live_app/widgets/follow_user_item.dart';
+          +import 'package:simple_live_app/modules/follow_user/classic_follow_user_item.dart';
+           import 'package:simple_live_app/widgets/page_grid_view.dart';
+           
+           class FollowUserPage extends GetView<FollowUserController> {
+          @@ -311,7 +311,8 @@
+                                 ),
+                               );
+                             },
+          -                  onReorderItem: (int oldIndex, int newIndex) {
+          +                  onReorder: (int oldIndex, int newIndex) {
+          +                    if (newIndex > oldIndex) newIndex--;
+                               controller.updateTagOrder(oldIndex, newIndex);
+                             },
+                           ),
+          --- a/simple_live_app/lib/modules/follow_user/follow_user_controller.dart
+          +++ b/simple_live_app/lib/modules/follow_user/follow_user_controller.dart
+          @@ -46,27 +46,35 @@
+           
+             @override
+             Future refreshData() async {
+          -    await FollowService.instance.loadData();
+          +    await FollowService.instance.loadData(updateStatus: false);
+          +    unawaited(FollowService.instance.refreshClassicFollowList());
+               updateTagList();
+          -    super.refreshData();
+          -  }
+          -
+          -  @override
+          -  Future<List<FollowUser>> getData(int page, int pageSize) async {
+          -    if (page > 1) {
+          -      return Future.value([]);
+          -    }
+          -    if (filterMode.value.tag == "全部") {
+          -      return FollowService.instance.followList.value;
+          -    } else if (filterMode.value.tag == "直播中") {
+          -      return FollowService.instance.liveList.value;
+          -    } else if (filterMode.value.tag == "未开播") {
+          -      return FollowService.instance.notLiveList.value;
+          -    } else {
+          -      FollowService.instance.filterDataByTag(filterMode.value);
+          -      return FollowService.instance.curTagFollowList.value;
+          -    }
+          -  }
+          +    currentPage = 1;
+          +    await loadData();
+          +  }
+          +
+          +  List<FollowUser> _filteredFollows() {
+          +    final tag = filterMode.value;
+          +    final members = tag.userId.toSet();
+          +    final follows = FollowService.instance.followList.where((item) {
+          +      switch (tag.id) {
+          +        case "0":
+          +          return true;
+          +        case "1":
+          +          return item.liveStatus.value == 2;
+          +        case "2":
+          +          return item.liveStatus.value == 1;
+          +        default:
+          +          return members.contains(item.id);
+          +      }
+          +    }).toList();
+          +    follows.sort((a, b) => b.liveStatus.value.compareTo(a.liveStatus.value));
+          +    return follows;
+          +  }
+          +
+          +  @override
+          +  Future<List<FollowUser>> getData(int page, int pageSize) async =>
+          +      page == 1 ? _filteredFollows() : <FollowUser>[];
+           
+             void updateTagList() {
+               userTagList.assignAll(FollowService.instance.followTagList);
+          @@ -76,19 +84,15 @@
+                   tagList.add(i);
+                 }
+               }
+          +    filterMode.value = tagList.firstWhere(
+          +      (tag) => tag.id == filterMode.value.id,
+          +      orElse: () => tagList.first,
+          +    );
+             }
+           
+             void filterData() {
+          -    if (filterMode.value.tag == "全部") {
+          -      list.assignAll(FollowService.instance.followList.value);
+          -    } else if (filterMode.value.tag == "直播中") {
+          -      list.assignAll(FollowService.instance.liveList.value);
+          -    } else if (filterMode.value.tag == "未开播") {
+          -      list.assignAll(FollowService.instance.notLiveList.value);
+          -    } else {
+          -      FollowService.instance.filterDataByTag(filterMode.value);
+          -      list.assignAll(FollowService.instance.curTagFollowList);
+          -    }
+          +    list.assignAll(_filteredFollows());
+          +    pageEmpty.value = list.isEmpty;
+             }
+           
+             void setFilterMode(FollowUserTag tag) {
+          @@ -103,8 +107,7 @@
+                 return;
+               }
+               // 取消关注同时删除标签内的 userId
+          -    if(item.tag != "全部"){
+          -      var tag = tagList.firstWhere((tag) => tag.tag == item.tag);
+          +    for (final tag in userTagList.where((tag) => tag.userId.contains(item.id))) {
+                 tag.userId.remove(item.id);
+                 updateTag(tag);
+               }
+          @@ -119,7 +122,7 @@
+             void setItemTag(FollowUser item, FollowUserTag targetTag) {
+               FollowUserTag tarTag = targetTag;
+               FollowUserTag curTag =
+          -    tagList.firstWhere((tag) => tag.tag == item.tag);
+          +    tagList.firstWhere((tag) => tag.tag == item.tag, orElse: () => tagList.first);
+               // 从当前标签（非全部）删除item 向目标标签(全部包含所有item == 非全部)添加item
+               curTag.userId.remove(item.id);
+               tarTag.userId.addIf(!tarTag.userId.contains(item.id), item.id);
+          @@ -193,6 +196,7 @@
+           
+             @override
+             void onClose() {
+          +    onUpdatedListStream?.cancel();
+               onUpdatedIndexedStream?.cancel();
+               super.onClose();
+             }
+          --- a/simple_live_app/lib/services/follow_service.dart
+          +++ b/simple_live_app/lib/services/follow_service.dart
+          @@ -353,6 +353,32 @@
+               return Duration(
+                 seconds: kDouyinLimitedAutoResumeBaseDelay.inSeconds * attempt,
+               );
+          +  }
+          +
+          +  // The classic page checks every followed room, interleaving platforms.
+          +  // Other callers retain the v1.13.3 refresh scheduler.
+          +  Future<void> refreshClassicFollowList() async {
+          +    if (updating.value || followList.isEmpty) return;
+          +    final generation = ++_updateGeneration;
+          +    updating.value = true;
+          +    try {
+          +      final queue = Queue<FollowUser>.of(interleaveByPlatform(followList));
+          +      final configured = AppSettingsController.instance.updateFollowThreadCount.value;
+          +      final concurrency = configured > 0
+          +          ? configured
+          +          : (Platform.numberOfProcessors * 2.5).round().clamp(4, 20);
+          +      Future<void> worker() async {
+          +        while (generation == _updateGeneration && queue.isNotEmpty) {
+          +          await _updateLiveStatus(queue.removeFirst(), generation: generation);
+          +        }
+          +      }
+          +      await Future.wait(List.generate(concurrency.clamp(1, queue.length), (_) => worker()));
+          +    } finally {
+          +      if (generation == _updateGeneration) {
+          +        updating.value = false;
+          +        filterData();
+          +      }
+          +    }
+             }
+           
+             Future<void> startUpdateStatus({bool force = false}) async {
+          CLASSIC_PATCH
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          cache: true
+      - name: Build unsigned iPhone app
+        working-directory: simple_live_app
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+          mkdir -p build/unsigned/Payload
+          ditto build/ios/iphoneos/Runner.app build/unsigned/Payload/Runner.app
+          cd build/unsigned
+          /usr/bin/ditto -c -k --keepParent Payload SimpleLive-1.13.3-classic-follow.ipa
+          unzip -tq SimpleLive-1.13.3-classic-follow.ipa
+      - name: Save unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpleLive-1.13.3-classic-follow
+          path: simple_live_app/build/unsigned/SimpleLive-1.13.3-classic-follow.ipa
+          if-no-files-found: error
