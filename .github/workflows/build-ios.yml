@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - name: 获取原作者的 1.11.7 源码
